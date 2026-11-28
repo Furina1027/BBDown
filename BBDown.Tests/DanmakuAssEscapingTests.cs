@@ -138,9 +138,10 @@ public class DanmakuAssEscapingTests
             var fields = dialogue.Split(',', 10);
 
             // 严格保证 Dialogue 顶层时间戳字段使用点号分隔且不含逗号
+            // (EndTime = 起始 + 滚动全程 14s, 见 DanmakuUtil.MOVE_SPEND_TIME 的 B站 1080p 恒速基准)
             Assert.Equal(10, fields.Length);
             Assert.Equal("0:00:12.34", fields[1]);
-            Assert.Equal("0:00:20.34", fields[2]);
+            Assert.Equal("0:00:26.34", fields[2]);
             Assert.DoesNotContain(",", fields[1]);
             Assert.DoesNotContain(",", fields[2]);
         }
