@@ -9,8 +9,8 @@ namespace BBDown.Tests;
 /// </summary>
 public class DanmakuAssEscapingTests
 {
-    private static DanmakuUtil.DanmakuItem Make(string content, double second = 1.0, int color = 16777215)
-        => new([second.ToString(System.Globalization.CultureInfo.InvariantCulture), "1", "25", color.ToString(), "1600000000"], content);
+    private static DanmakuUtil.DanmakuItem Make(string content, double second = 1.0, int color = 16777215, string mode = "1", string fontSize = "25")
+        => new([second.ToString(System.Globalization.CultureInfo.InvariantCulture), mode, fontSize, color.ToString(), "1600000000"], content);
 
     private static async Task<string> RenderAsync(params DanmakuUtil.DanmakuItem[] items)
     {
@@ -49,8 +49,8 @@ public class DanmakuAssEscapingTests
         var ass = await RenderAsync(Make("蓝色弹幕", color: 255));
 
         var dialogue = ass.Split('\n').Single(l => l.StartsWith("Dialogue:"));
-        Assert.Contains(@"\c&HFF0000&", dialogue);
-        Assert.DoesNotContain(@"\c&H0000FF&", dialogue);
+        Assert.Contains(@"\1c&HCCFF0000&", dialogue);
+        Assert.DoesNotContain(@"\1c&HCC0000FF&", dialogue);
     }
 
     [Fact]
@@ -58,7 +58,7 @@ public class DanmakuAssEscapingTests
     {
         var ass = await RenderAsync(Make("白色弹幕", color: 16777215));
         var dialogue = ass.Split('\n').Single(l => l.StartsWith("Dialogue:"));
-        Assert.DoesNotContain(@"\c&", dialogue);
+        Assert.DoesNotContain(@"\1c&", dialogue);
     }
 
     [Fact]
@@ -125,6 +125,34 @@ public class DanmakuAssEscapingTests
     }
 
     [Fact]
+    public async Task Style_MatchesBilibiliPlayerDefaults()
+    {
+        var ass = await RenderAsync(Make("测试弹幕"));
+
+        Assert.Contains("黑体, 42.26, &HCCFFFFFF, &HCCFFFFFF, &HCC000000, &HCC000000", ass);
+        Assert.Contains(", 1, 1, 0, 7, 0, 0, 0, 0", ass);
+        Assert.DoesNotContain(@"\bord", ass);
+    }
+
+    [Fact]
+    public async Task FontSize_PreservesBilibiliScalingWithoutRounding()
+    {
+        var ass = await RenderAsync(Make("小字号", fontSize: "18"));
+
+        Assert.Contains(@"\fs30.4272", ass);
+    }
+
+    [Fact]
+    public async Task TopAndBottomDanmaku_UseBilibiliDuration()
+    {
+        var ass = await RenderAsync(Make("顶部", mode: "5"), Make("底部", mode: "4"));
+        var dialogues = ass.Split('\n').Where(l => l.StartsWith("Dialogue:")).ToList();
+
+        Assert.Equal(2, dialogues.Count);
+        Assert.All(dialogues, line => Assert.Contains(",0:00:05.50,", line));
+    }
+
+    [Fact]
     public async Task DialogueTimestamps_UseDotSeparator_RegardlessOfCurrentCulture()
     {
         var originalCulture = System.Globalization.CultureInfo.CurrentCulture;
@@ -138,10 +166,9 @@ public class DanmakuAssEscapingTests
             var fields = dialogue.Split(',', 10);
 
             // 严格保证 Dialogue 顶层时间戳字段使用点号分隔且不含逗号
-            // (EndTime = 起始 + 滚动全程 14s, 见 DanmakuUtil.MOVE_SPEND_TIME 的 B站 1080p 恒速基准)
             Assert.Equal(10, fields.Length);
             Assert.Equal("0:00:12.34", fields[1]);
-            Assert.Equal("0:00:26.34", fields[2]);
+            Assert.Equal("0:00:25.44", fields[2]);
             Assert.DoesNotContain(",", fields[1]);
             Assert.DoesNotContain(",", fields[2]);
         }

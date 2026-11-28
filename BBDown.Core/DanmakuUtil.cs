@@ -7,13 +7,10 @@ public static class DanmakuUtil
 {
     private const int MONITOR_WIDTH = 1920;         //渲染字幕时的渲染范围的高度
     private const int MONITOR_HEIGHT = 1080;        //渲染字幕时的渲染范围的高度
-    // B站网页播放器 getFontSize(fullScreenSync): 1080p 高度系数 = 0.022×1080+18.5 ≈ 42.3,
-    // 即 25 号弹幕在 1080p 下渲染约 42px;各条弹幕再按自身字号(size/25)等比缩放
-    private const int FONT_SIZE = 42;               //基准字号(对应 B站 25 号)
-    // B站 getSpeed: 恒定线速度 = (屏宽+弹幕宽)/时长;1920px 屏宽分段 minTime=14s
-    // (屏宽分段表 558/888/1082/1246/1452/1744/2314/2560 → minTime 7/8/9/10/11/13/14/16s)
-    private const double MOVE_SPEND_TIME = 14.00;   //滚动弹幕全程时长(恒速模型)
-    private const double TOP_SPEND_TIME = 4.00;     //单条顶部或底部弹幕存在时间
+    private const double FONT_SIZE = 0.022 * MONITOR_HEIGHT + 18.5;
+    private const double TOP_SPEND_TIME = 4.50;
+    private const string WHITE = "&HCCFFFFFF";
+    private const string BLACK = "&HCC000000";
     private const int PROTECT_LENGTH = 50;          //滚动弹幕屏占百分比
     public static readonly DanmakuComparer comparer = new();
 
@@ -104,8 +101,6 @@ public static class DanmakuUtil
         // ASS字幕文件头
         sb.AppendLine("[Script Info]");
         sb.AppendLine("Script Updated By: BBDown(https://github.com/AliverAnme/BBDown)");
-        // 样式基准取自 B站网页播放器渲染参数: 1080p 下 25 号弹幕渲染约 42px、默认加粗、
-        // 四向 1px 黑描边(≈Outline 2)、滚动恒速(1080p 全程约 14s)。见 npd_926.js getFontSize/getShadow/getSpeed。
         sb.AppendLine("ScriptType: v4.00+");
         sb.AppendLine($"PlayResX: {MONITOR_WIDTH}");
         sb.AppendLine($"PlayResY: {MONITOR_HEIGHT}");
@@ -116,7 +111,7 @@ public static class DanmakuUtil
         sb.AppendLine("YCbCr Matrix: TV.601");
         sb.AppendLine("[V4+ Styles]");
         sb.AppendLine("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding");
-        sb.AppendLine($"Style: BBDOWN_Style, 黑体, {FONT_SIZE}, &H00FFFFFF, &H00FFFFFF, &H00000000, &H00000000, 1, 0, 0, 0, 100, 100, 0.00, 0.00, 1, 2, 0, 7, 0, 0, 0, 0");
+        sb.AppendLine($"Style: BBDOWN_Style, 黑体, {FONT_SIZE.ToString(System.Globalization.CultureInfo.InvariantCulture)}, {WHITE}, {WHITE}, {BLACK}, {BLACK}, 1, 0, 0, 0, 100, 100, 0.00, 0.00, 1, 1, 0, 7, 0, 0, 0, 0");
         sb.AppendLine("[Events]");
         sb.AppendLine("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text");
 
@@ -125,20 +120,18 @@ public static class DanmakuUtil
         foreach (DanmakuItem danmaku in danmakus)
         {
             if (string.IsNullOrEmpty(danmaku.StartTime) || string.IsNullOrEmpty(danmaku.EndTime)) continue;
-            int height = controller.UpdatePosition(danmaku.DanmakuMode, danmaku.Second, danmaku.RenderWidth, danmaku.AssFontSize);
+            double height = controller.UpdatePosition(danmaku.DanmakuMode, danmaku.Second, danmaku.RenderWidth, danmaku.AssFontSize);
             if (height == -1) continue;
             string effect = "";
             effect += danmaku.DanmakuMode switch
             {
-                3 => $"\\an8\\pos({MONITOR_WIDTH / 2}, {MONITOR_HEIGHT - danmaku.AssFontSize - height})",
-                2 => $"\\an8\\pos({MONITOR_WIDTH / 2}, {height})",
-                // 恒速模型: 右缘从屏宽处滑行到 -渲染宽度, 全程 MOVE_SPEND_TIME 秒(与 B站 getSpeed 一致)
-                _ => $"\\move({MONITOR_WIDTH}, {height}, {-danmaku.RenderWidth:0}, {height})",
+                3 => FormattableString.Invariant($"\\an8\\pos({MONITOR_WIDTH / 2}, {MONITOR_HEIGHT - danmaku.AssFontSize - height})"),
+                2 => FormattableString.Invariant($"\\an8\\pos({MONITOR_WIDTH / 2}, {height})"),
+                _ => FormattableString.Invariant($"\\move({MONITOR_WIDTH}, {height}, {-danmaku.RenderWidth:0}, {height})"),
             };
-            // 非基准字号逐条覆盖, 保留 B站三档字号(18/25/36)的相对大小; 描边宽度随字号等比缩放
             if (danmaku.AssFontSize != FONT_SIZE)
             {
-                effect += $"\\fs{danmaku.AssFontSize}\\bord{Math.Round(danmaku.AssFontSize * 2.0 / FONT_SIZE, 1)}";
+                effect += FormattableString.Invariant($"\\fs{danmaku.AssFontSize}");
             }
             if (danmaku.Color.Length == 6 && danmaku.Color != "FFFFFF")
             {
@@ -146,7 +139,7 @@ public static class DanmakuUtil
                 // 直接拼接会让红蓝互换（红弹幕渲染成蓝）；反转字节序后才能还原正确颜色。
                 // &H 前缀是 ASS 颜色规范的必需部分：缺了它 FF0000 会被当作十进制而非十六进制。
                 string bgr = danmaku.Color[4..] + danmaku.Color[2..4] + danmaku.Color[..2];
-                effect += $"\\c&H{bgr}&";
+                effect += $"\\1c&HCC{bgr}&";
             }
             sb.AppendLine($"Dialogue: 2,{danmaku.StartTime},{danmaku.EndTime},BBDOWN_Style,,0000,0000,0000,,{{{effect}}}{EscapeAssText(danmaku.Content)}");
         }
@@ -186,9 +179,48 @@ public static class DanmakuUtil
         return sb.ToString();
     }
 
+    private static readonly (int Boundary, double MinTime, double MaxTime)[] DurationSegments =
+    [
+        (558, 7, 13), (888, 8, 14), (1082, 9, 14), (1246, 10, 15),
+        (1452, 11, 16), (1744, 13, 18), (2314, 14, 20), (2560, 16, 22)
+    ];
+
+    private static double GetMoveDuration(double renderWidth)
+    {
+        if (renderWidth <= 0 || MONITOR_WIDTH < DurationSegments[0].Boundary) return TOP_SPEND_TIME;
+
+        double minTime;
+        double maxTime;
+        if (MONITOR_WIDTH > DurationSegments[^1].Boundary)
+        {
+            double extra = Math.Floor((MONITOR_WIDTH - DurationSegments[^1].Boundary) / 500.0);
+            minTime = DurationSegments[^1].MinTime + extra;
+            maxTime = DurationSegments[^1].MaxTime + extra;
+        }
+        else
+        {
+            minTime = 0;
+            maxTime = 0;
+            for (int i = 1; i < DurationSegments.Length; i++)
+            {
+                if (MONITOR_WIDTH <= DurationSegments[i].Boundary)
+                {
+                    minTime = DurationSegments[i - 1].MinTime;
+                    maxTime = DurationSegments[i - 1].MaxTime;
+                    break;
+                }
+            }
+            if (maxTime == 0) return TOP_SPEND_TIME;
+        }
+
+        double range = maxTime - minTime;
+        double logit = Math.Log(range / 0.1 - 1) / 0.2 + 0.2;
+        return minTime + range / (1 + Math.Exp(-0.2 * (renderWidth / MONITOR_WIDTH - logit)));
+    }
+
     protected class PositionController
     {
-        readonly int maxLine = MONITOR_HEIGHT * PROTECT_LENGTH / FONT_SIZE / 100;    //总行数
+        readonly int maxLine = (int)(MONITOR_HEIGHT * PROTECT_LENGTH / FONT_SIZE / 100);
         // 三个位置的弹幕队列，记录弹幕结束时间
 
         readonly List<double> moveQueue = new();
@@ -205,7 +237,7 @@ public static class DanmakuUtil
             }
         }
 
-        public int UpdatePosition(int type, double time, double renderWidth, int fontSize)
+        public double UpdatePosition(int type, double time, double renderWidth, double fontSize)
         {
             // 获取可用位置
             List<double> vs;
@@ -221,9 +253,7 @@ public static class DanmakuUtil
             else
             {
                 vs = moveQueue;
-                // B站车道释放时机: 前一条弹幕完全进入屏幕(右缘越过屏宽)即可复用
-                // → 释放间隔 = 全程时长 × 弹幕宽/(屏宽+弹幕宽)
-                displayTime = MOVE_SPEND_TIME * renderWidth / (MONITOR_WIDTH + renderWidth);
+                displayTime = GetMoveDuration(renderWidth) * renderWidth / (MONITOR_WIDTH + renderWidth);
             }
             for (int i = 0; i < maxLine; i++)
             {
@@ -254,7 +284,6 @@ public static class DanmakuUtil
                 double second = double.Parse(attrs[0], System.Globalization.CultureInfo.InvariantCulture);
                 Second = second;
                 StartTime = ComputeTime(second);
-                EndTime = ComputeTime(second + (DanmakuMode == 1 ? MOVE_SPEND_TIME : TOP_SPEND_TIME));
             }
             catch (Exception e) when (e is FormatException or OverflowException)
             {
@@ -270,9 +299,9 @@ public static class DanmakuUtil
             {
                 Logger.LogDebug("弹幕字号解析失败: {0}", e.Message);
             }
-            // 渲染字号 = 基准42(1080p) × 原始字号/25, 逐条保留 B站三档字号(18/25/36)的相对大小
-            AssFontSize = Math.Max(12, (int)Math.Round(FONT_SIZE * baseSize / 25.0));
+            AssFontSize = FONT_SIZE * baseSize / 25.0;
             RenderWidth = MeasureWidthUnits(content) * AssFontSize;
+            EndTime = ComputeTime(Second + (DanmakuMode == POS_MOVE ? GetMoveDuration(RenderWidth) : TOP_SPEND_TIME));
             try
             {
                 int colorD = int.Parse(attrs[3], System.Globalization.CultureInfo.InvariantCulture);
@@ -319,8 +348,7 @@ public static class DanmakuUtil
         // 弹幕类型
         public string FontSize { get; set; } = "";
         // 字号
-        public int AssFontSize { get; }
-        // 渲染字号(基准42 × 原始字号/25, 1080p 画布)
+        public double AssFontSize { get; }
         public double RenderWidth { get; }
         // 渲染宽度估算(像素): 全角 1em / 半角 0.5em × 渲染字号(B站引擎使用实测 dmWidth)
         public string Color { get; set; } = "";
