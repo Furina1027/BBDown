@@ -19,28 +19,6 @@ namespace BBDown;
 
 public static partial class BBDownUtil
 {
-    public static async Task CheckUpdateAsync(CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            var ver = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version!;
-            string nowVer = $"v{ver.Major}.{ver.Minor}.{ver.Build}";
-            string redirectUrl = await HTTPUtil.GetWebLocationAsync("https://github.com/AliverAnme/BBDown/releases/latest", token: cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            string latestVer = redirectUrl.Replace("https://github.com/AliverAnme/BBDown/releases/tag/", "");
-            if (!nowVer.Equals(latestVer, StringComparison.OrdinalIgnoreCase) && !latestVer.StartsWith("https"))
-            {
-                Console.Title = $"发现新版本：{latestVer}";
-                Logger.LogColor($"发现新版本：{latestVer}");
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Logger.LogWarn($"检查更新失败: {ex.Message}");
-            Logger.LogDebug($"检查更新失败详情: {ex}");
-        }
-    }
-
     /// <summary>带取消令牌的 URL 解析：serve 模式下让 /cancel 能中断正在进行的解析。</summary>
     public static Task<string> GetAvIdAsync(string input, CancellationToken cancellationToken)
         => UrlResolver.ResolveAsync(input, cancellationToken);

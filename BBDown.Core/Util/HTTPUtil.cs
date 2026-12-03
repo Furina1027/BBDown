@@ -1,5 +1,7 @@
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text;
 
 namespace BBDown.Core.Util;
@@ -18,6 +20,30 @@ public static partial class HTTPUtil
     /// （连接 5 分钟寿命内），安全边界被污染。现在不安全请求只从独立池取连接，
     /// 校验请求与不安全请求互不复用连接。
     /// </summary>
+    /// <summary>
+    /// 连接策略：IPv4 优先。部分环境（如本机 IPv6 出口不通、DNS 却先返回 AAAA 记录）下，
+    /// .NET 默认的 Happy Eyeballs 不会及时回退到 IPv4，导致请求卡到超时。这里显式按
+    /// IPv4 优先排序逐个尝试；全失败才抛异常，交由上层重试逻辑处理。
+    /// </summary>
+    private static async ValueTask<Stream> ConnectPreferIPv4Async(SocketsHttpConnectionContext ctx, CancellationToken ct)
+    {
+        var addresses = await Dns.GetHostAddressesAsync(ctx.DnsEndPoint.Host, ct);
+        foreach (var addr in addresses.OrderBy(a => a.AddressFamily == AddressFamily.InterNetwork ? 0 : 1))
+        {
+            var socket = new Socket(addr.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+            try
+            {
+                await socket.ConnectAsync(new IPEndPoint(addr, ctx.DnsEndPoint.Port), ct);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch
+            {
+                socket.Dispose();
+            }
+        }
+        throw new SocketException((int)SocketError.ConnectionRefused);
+    }
+
     private static HttpClient CreateClient(bool allowRedirect, TimeSpan timeout, bool skipSslCheck)
     {
         var handler = new SocketsHttpHandler
@@ -26,6 +52,7 @@ public static partial class HTTPUtil
             AutomaticDecompression = DecompressionMethods.All,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             SslOptions = CreateSslOptions(skipSslCheck),
+            ConnectCallback = ConnectPreferIPv4Async,
         };
         return new HttpClient(handler) { Timeout = timeout };
     }
@@ -647,43 +674,6 @@ public static partial class HTTPUtil
         long baseMs = Math.Min(Config.Current.RetryDelayMs, 3000);
         long raw = baseMs * (1L << Math.Min(attempt - 1, 10));
         return (int)Math.Min(raw, 12_000);
-    }
-
-    // 重写重定向处理, 自动跟随多次重定向。
-    /// <summary>
-    /// 跟随重定向到最终地址（使用启用自动跳转的共享客户端，无逐跳校验、无跳数上限）。
-    /// <b>仅供硬编码的可信 URL（当前唯一调用方：Github releases/latest 更新检查）使用</b>——
-    /// 不得把用户输入/不可信 URL 传入本方法：它会在访问前就跟随任何中间重定向，
-    /// 未做主机校验，若复用到不可信输入会形成开放重定向/SSRF 盲发请求面（B3-L1）。
-    /// 不可信地址请用 <see cref="GetWebLocationCheckedAsync"/>（逐跳校验）。
-    /// </summary>
-    public static async Task<string> GetWebLocationAsync(string url, CancellationToken token = default)
-    {
-        // 先尝试 HEAD，部分服务器不支持则 fallback 到 GET
-        foreach (var method in new[] { HttpMethod.Head, HttpMethod.Get })
-        {
-            try
-            {
-                using var webRequest = new HttpRequestMessage(method, url);
-                webRequest.Headers.TryAddWithoutValidation("User-Agent", GetUserAgent(null));
-                webRequest.Headers.TryAddWithoutValidation("Accept-Encoding", "gzip, deflate");
-                webRequest.Headers.CacheControl = CacheControlHeaderValue.Parse("no-cache");
-                webRequest.Headers.Connection.Clear();
-
-                Logger.LogDebug("获取网页重定向地址(method={1}): Url: {0}", SensitiveDataMasker.MaskUrl(url), method);
-                using var webResponse = await AppHttpClient.SendAsync(webRequest, HttpCompletionOption.ResponseHeadersRead, token);
-                webResponse.EnsureSuccessStatusCode();
-                string location = webResponse.RequestMessage?.RequestUri?.AbsoluteUri ?? url;
-                Logger.LogDebug("Location: {0}", SensitiveDataMasker.MaskUrl(location));
-                return location;
-            }
-            catch (HttpRequestException) when (method == HttpMethod.Head)
-            {
-                // HEAD 不被支持，回退到 GET
-                Logger.LogDebug("HEAD 请求失败，尝试 GET");
-            }
-        }
-        return url; // fallback: return original URL
     }
 
     /// <summary>

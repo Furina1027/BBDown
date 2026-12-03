@@ -36,7 +36,6 @@ public class ServeCommand : AsyncCommand<ServeSettings>
 {
     protected override async Task<int> ExecuteAsync(CommandContext context, ServeSettings settings, CancellationToken cancellationToken)
     {
-        _ = BBDownUtil.CheckUpdateAsync(cancellationToken);
         try
         {
             if (settings.MaxConcurrent < 1)
